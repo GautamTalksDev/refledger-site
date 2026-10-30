@@ -508,6 +508,10 @@ export async function runRebuildIfConfigured(
   });
 }
 
+export function isScheduledRebuildTick(now: Date): boolean {
+  return now.getUTCHours() % 3 === 0 && now.getUTCMinutes() < 15;
+}
+
 export async function handleScheduled(
   controller: { cron: string },
   env: Env,
@@ -518,8 +522,15 @@ export async function handleScheduled(
   if (controller.cron === WATCHDOG_CRON) {
     const checks = await runHealthChecks(env.GITHUB_TOKEN, fetchImpl, now);
     await handleHealthResults(env.GITHUB_TOKEN, fetchImpl, checks, log);
-    // After a new daily seal, rebuild the site once (subject to the daily cap).
-    await runRebuildIfConfigured("after_seal", env, fetchImpl, log, now);
+    // Workers Free allows 5 Cron Triggers per account, so the 3-hourly
+    // rebuild rides on this schedule: the tick in the first 15 minutes of
+    // every third UTC hour runs it; every other tick rebuilds after a seal.
+    if (isScheduledRebuildTick(now)) {
+      await runRebuildIfConfigured("scheduled", env, fetchImpl, log, now);
+    } else {
+      // After a new daily seal, rebuild the site once (subject to the daily cap).
+      await runRebuildIfConfigured("after_seal", env, fetchImpl, log, now);
+    }
     return;
   }
 
